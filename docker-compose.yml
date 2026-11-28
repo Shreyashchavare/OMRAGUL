@@ -1,0 +1,529 @@
+name: omragul
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. FRONTEND CLIENT (React / Vite / Nginx)
+  # ----------------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_GATEWAY_URL: ${VITE_API_GATEWAY_URL:-http://localhost:8080}
+    container_name: omragul-frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    depends_on:
+      gateway-service:
+        condition: service_started
+    healthcheck:
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:80/ || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 2. API GATEWAY SERVICE (Spring Cloud Gateway / Reverse Proxy)
+  # ----------------------------------------------------------------------------
+  gateway-service:
+    build:
+      context: ./backend/gateway-service
+      dockerfile: Dockerfile
+    container_name: omragul-gateway-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      identity-service:
+        condition: service_healthy
+      knowledge-service:
+        condition: service_started
+      processing-service:
+        condition: service_started
+      analytics-service:
+        condition: service_started
+      notification-service:
+        condition: service_started
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      GATEWAY_PORT: ${GATEWAY_PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      GATEWAY_ASSERTION_PRIVATE_KEY_PATH: ${GATEWAY_ASSERTION_PRIVATE_KEY_PATH:-/secrets/gateway_assertion_private_key.pem}
+      GATEWAY_ASSERTION_ENABLED: ${GATEWAY_ASSERTION_ENABLED:-true}
+      GATEWAY_JWT_PUBLIC_KEY_PATH: ${GATEWAY_JWT_PUBLIC_KEY_PATH:-classpath:certs/dev_public_key.pem}
+      GATEWAY_JWT_ISSUER: ${GATEWAY_JWT_ISSUER:-http://localhost:8080}
+      GATEWAY_CONNECT_TIMEOUT_MS: ${GATEWAY_CONNECT_TIMEOUT_MS:-2000}
+      GATEWAY_READ_TIMEOUT_MS: ${GATEWAY_READ_TIMEOUT_MS:-10000}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+      IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:-http://identity-service:8080}
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://knowledge-service:8080}
+      PROCESSING_SERVICE_URL: ${PROCESSING_SERVICE_URL:-http://processing-service:8080}
+      ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics-service:8080}
+      NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8080}
+      RAG_SERVICE_URL: ${RAG_SERVICE_URL:-http://rag-service:8000}
+      AGENT_SERVICE_URL: ${AGENT_SERVICE_URL:-http://agent-service:8000}
+    volumes:
+      - ${GATEWAY_SECRETS_PATH:-./secrets}:/secrets:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 3. IDENTITY SERVICE (Auth, JWT, RBAC)
+  # ----------------------------------------------------------------------------
+  identity-service:
+    build:
+      context: ./backend/identity-service
+      dockerfile: Dockerfile
+    container_name: omragul-identity-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      PORT: ${PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      IDENTITY_DB_URL: ${IDENTITY_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/identity_db}
+      IDENTITY_DATASOURCE_URL: ${IDENTITY_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/identity_db}
+      SPRING_DATASOURCE_URL: ${IDENTITY_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/identity_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_USERNAME: ${POSTGRES_USER:-postgres}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      IDENTITY_OTP_EXPIRATION_MINUTES: ${IDENTITY_OTP_EXPIRATION_MINUTES:-5}
+      IDENTITY_REFRESH_TOKEN_EXPIRATION_DAYS: ${IDENTITY_REFRESH_TOKEN_EXPIRATION_DAYS:-30}
+      IDENTITY_JWT_PRIVATE_KEY_PATH: ${IDENTITY_JWT_PRIVATE_KEY_PATH:-file:/secrets/private_key.pem}
+      IDENTITY_JWT_PUBLIC_KEY_PATH: ${IDENTITY_JWT_PUBLIC_KEY_PATH:-classpath:certs/dev_public_key.pem}
+      IDENTITY_JWT_EXPIRATION_MINUTES: ${IDENTITY_JWT_EXPIRATION_MINUTES:-15}
+      IDENTITY_JWT_ISSUER: ${IDENTITY_JWT_ISSUER:-http://localhost:8080}
+      IDENTITY_MAX_FAILED_LOGIN_ATTEMPTS: ${IDENTITY_MAX_FAILED_LOGIN_ATTEMPTS:-5}
+    volumes:
+      - ${IDENTITY_SECRETS_PATH:-./secrets}:/secrets:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/actuator/health || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 4. KNOWLEDGE SERVICE (Knowledge Bases & Document Metadata)
+  # ----------------------------------------------------------------------------
+  knowledge-service:
+    build:
+      context: ./backend/knowledge-service
+      dockerfile: Dockerfile
+    container_name: omragul-knowledge-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      PORT: ${PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+      SPRING_DATASOURCE_URL: ${KNOWLEDGE_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/knowledge_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      KNOWLEDGE_DB_URL: ${KNOWLEDGE_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/knowledge_db}
+      KNOWLEDGE_DB_USERNAME: ${POSTGRES_USER:-postgres}
+      KNOWLEDGE_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-true}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics-service:8080}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 5. PROCESSING SERVICE (Document Processing Orchestrator)
+  # ----------------------------------------------------------------------------
+  processing-service:
+    build:
+      context: ./backend/processing-service
+      dockerfile: Dockerfile
+    container_name: omragul-processing-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      knowledge-service:
+        condition: service_started
+      embedding-service:
+        condition: service_started
+      rag-service:
+        condition: service_started
+      multimodal-service:
+        condition: service_started
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      PROCESSING_SERVER_PORT: ${PROCESSING_SERVER_PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+      SPRING_DATASOURCE_URL: ${PROCESSING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/processing_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      PROCESSING_DB_URL: ${PROCESSING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/processing_db}
+      PROCESSING_DB_USERNAME: ${POSTGRES_USER:-postgres}
+      PROCESSING_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-true}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_TIMEOUT_MS: ${REDIS_TIMEOUT_MS:-2000}
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://knowledge-service:8080}
+      EMBEDDING_SERVICE_URL: ${EMBEDDING_SERVICE_URL:-http://embedding-service:8000}
+      RAG_SERVICE_URL: ${RAG_SERVICE_URL:-http://rag-service:8000}
+      MULTIMODAL_SERVICE_URL: ${MULTIMODAL_SERVICE_URL:-http://multimodal-service:8000}
+      ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics-service:8080}
+      NOTIFICATION_SERVICE_URL: ${NOTIFICATION_SERVICE_URL:-http://notification-service:8080}
+      PROCESSING_MAX_ATTEMPTS: ${PROCESSING_MAX_ATTEMPTS:-3}
+      PROCESSING_CONNECT_TIMEOUT_MS: ${PROCESSING_CONNECT_TIMEOUT_MS:-1000}
+      PROCESSING_READ_TIMEOUT_MS: ${PROCESSING_READ_TIMEOUT_MS:-5000}
+      PROCESSING_AI_READ_TIMEOUT_MS: ${PROCESSING_AI_READ_TIMEOUT_MS:-30000}
+      PROCESSING_EXECUTOR_CORE_POOL_SIZE: ${PROCESSING_EXECUTOR_CORE_POOL_SIZE:-4}
+      PROCESSING_EXECUTOR_MAX_POOL_SIZE: ${PROCESSING_EXECUTOR_MAX_POOL_SIZE:-8}
+      PROCESSING_EXECUTOR_QUEUE_CAPACITY: ${PROCESSING_EXECUTOR_QUEUE_CAPACITY:-100}
+      PROCESSING_WATCHDOG_ENABLED: ${PROCESSING_WATCHDOG_ENABLED:-true}
+      PROCESSING_WATCHDOG_INTERVAL_MS: ${PROCESSING_WATCHDOG_INTERVAL_MS:-60000}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 6. ANALYTICS SERVICE (Event Ingestion, Auditing & Metrics)
+  # ----------------------------------------------------------------------------
+  analytics-service:
+    build:
+      context: ./backend/analytics-service
+      dockerfile: Dockerfile
+    container_name: omragul-analytics-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      ANALYTICS_SERVER_PORT: ${ANALYTICS_SERVER_PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      SPRING_DATASOURCE_URL: ${ANALYTICS_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/analytics_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      ANALYTICS_DB_URL: ${ANALYTICS_DB_URL:-${ANALYTICS_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/analytics_db}}
+      ANALYTICS_DB_USERNAME: ${ANALYTICS_DB_USERNAME:-${POSTGRES_USER:-postgres}}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-true}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      ANALYTICS_JWT_PUBLIC_KEY_PATH: ${ANALYTICS_JWT_PUBLIC_KEY_PATH:-classpath:certs/dev_public_key.pem}
+      ANALYTICS_JWT_ISSUER: ${ANALYTICS_JWT_ISSUER:-http://localhost:8080}
+      ANALYTICS_UPSTREAM_CONNECT_TIMEOUT_MS: ${ANALYTICS_UPSTREAM_CONNECT_TIMEOUT_MS:-1000}
+      ANALYTICS_UPSTREAM_READ_TIMEOUT_MS: ${ANALYTICS_UPSTREAM_READ_TIMEOUT_MS:-5000}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 7. NOTIFICATION SERVICE (In-App Notifications & Event Delivery)
+  # ----------------------------------------------------------------------------
+  notification-service:
+    build:
+      context: ./backend/notification-service
+      dockerfile: Dockerfile
+    container_name: omragul-notification-service
+    restart: unless-stopped
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      NOTIFICATION_SERVER_PORT: ${NOTIFICATION_SERVER_PORT:-8080}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-docker}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      SPRING_DATASOURCE_URL: ${NOTIFICATION_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/notification_db}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-postgres}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD}
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-${NOTIFICATION_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/notification_db}}
+      NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-${POSTGRES_USER:-postgres}}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-${POSTGRES_PASSWORD}}
+      SPRING_FLYWAY_ENABLED: ${SPRING_FLYWAY_ENABLED:-true}
+      SPRING_JPA_HIBERNATE_DDL_AUTO: ${SPRING_JPA_HIBERNATE_DDL_AUTO:-validate}
+      NOTIFICATION_JWT_PUBLIC_KEY_PATH: ${NOTIFICATION_JWT_PUBLIC_KEY_PATH:-classpath:certs/dev_public_key.pem}
+      NOTIFICATION_JWT_ISSUER: ${NOTIFICATION_JWT_ISSUER:-http://localhost:8080}
+      NOTIFICATION_INTERNAL_INGESTION_ENABLED: ${NOTIFICATION_INTERNAL_INGESTION_ENABLED:-false}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 8. EMBEDDING SERVICE (Dense Vector Generation via BGE-M3 / Ollama)
+  # ----------------------------------------------------------------------------
+  embedding-service:
+    build:
+      context: ./ai-services/embedding-service
+      dockerfile: Dockerfile
+    container_name: omragul-embedding-service
+    restart: unless-stopped
+    expose:
+      - "8000"
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-bge-m3}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
+      OLLAMA_FALLBACK_EMBEDDINGS: ${OLLAMA_FALLBACK_EMBEDDINGS:-false}
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 9. RAG SERVICE (Vector Retrieval & Partitioned FAISS Indexing)
+  # ----------------------------------------------------------------------------
+  rag-service:
+    build:
+      context: ./ai-services/rag-service
+      dockerfile: Dockerfile
+    container_name: omragul-rag-service
+    restart: unless-stopped
+    expose:
+      - "8000"
+    depends_on:
+      knowledge-service:
+        condition: service_started
+      embedding-service:
+        condition: service_started
+      ollama:
+        condition: service_started
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://knowledge-service:8080}
+      EMBEDDING_SERVICE_URL: ${EMBEDDING_SERVICE_URL:-http://embedding-service:8000}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-1024}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${RAG_OLLAMA_MODEL:-qwen3:4b}
+      ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics-service:8080}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+      - ${RAG_FAISS_HOST_PATH:-./ai-services/rag-service/faiss}:/app/faiss
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/rag/health')\" || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 10. MULTIMODAL SERVICE (OCR, Audio Transcription & Vision Analysis)
+  # ----------------------------------------------------------------------------
+  multimodal-service:
+    build:
+      context: ./ai-services/multimodal-service
+      dockerfile: Dockerfile
+    container_name: omragul-multimodal-service
+    restart: unless-stopped
+    expose:
+      - "8000"
+    depends_on:
+      ollama:
+        condition: service_started
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_VISION_MODEL: ${MULTIMODAL_OLLAMA_MODEL:-qwen3-vl:4b}
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}
+      WHISPER_DEVICE: ${WHISPER_DEVICE:-cpu}
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-int8}
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 11. AGENT SERVICE (ReAct Autonomous Agent Orchestration)
+  # ----------------------------------------------------------------------------
+  agent-service:
+    build:
+      context: ./ai-services/agent-service
+      dockerfile: Dockerfile
+    container_name: omragul-agent-service
+    restart: unless-stopped
+    expose:
+      - "8000"
+    depends_on:
+      rag-service:
+        condition: service_started
+      multimodal-service:
+        condition: service_started
+      ollama:
+        condition: service_started
+    environment:
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+      RAG_SERVICE_URL: ${RAG_SERVICE_URL:-http://rag-service:8000}
+      MULTIMODAL_SERVICE_URL: ${MULTIMODAL_SERVICE_URL:-http://multimodal-service:8000}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      OLLAMA_MODEL: ${AGENT_OLLAMA_MODEL:-qwen3-vl:4b}
+      ANALYTICS_SERVICE_URL: ${ANALYTICS_SERVICE_URL:-http://analytics-service:8080}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - ${CERTS_PATH:-./certs}:/certs:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 12. POSTGRESQL DATABASE (Multi-Tenant Relational Store)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:17
+    container_name: omragul-postgres
+    restart: unless-stopped
+    expose:
+      - "5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./databases/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER:-postgres}\" -d \"$${POSTGRES_DB:-postgres}\"" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 13. REDIS CACHE (Distributed Locking, State & Rate Limiting)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:8-alpine
+    container_name: omragul-redis
+    restart: unless-stopped
+    expose:
+      - "6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: [ "sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\"" ]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [ "CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q PONG" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - omragul-network
+
+  # ----------------------------------------------------------------------------
+  # 14. OLLAMA LLM RUNTIME (Local Neural Inference Engine)
+  # ----------------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: omragul-ollama
+    restart: unless-stopped
+    expose:
+      - "11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:11434/api/version || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      - omragul-network
+
+networks:
+  omragul-network:
+    name: omragul-network
+    driver: bridge
+
+volumes:
+  postgres-data:
+    name: omragul-postgres-data
+  redis-data:
+    name: omragul-redis-data
+  ollama-data:
+    name: omragul-ollama-data

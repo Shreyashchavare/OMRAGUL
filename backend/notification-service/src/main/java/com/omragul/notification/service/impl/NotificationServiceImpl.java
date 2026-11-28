@@ -10,14 +10,18 @@ import com.omragul.notification.entity.Notification;
 import com.omragul.notification.exception.ResourceNotFoundException;
 import com.omragul.notification.repository.NotificationRepository;
 import com.omragul.notification.service.NotificationService;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -27,12 +31,36 @@ import java.util.UUID;
  * Implementation of {@link NotificationService}.
  */
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class NotificationServiceImpl implements NotificationService {
 
     private final NotificationRepository notificationRepository;
     private final NotificationProperties notificationProperties;
+    private final TransactionTemplate transactionTemplate;
+
+    @Autowired
+    public NotificationServiceImpl(
+            NotificationRepository notificationRepository,
+            NotificationProperties notificationProperties,
+            @Autowired(required = false) PlatformTransactionManager transactionManager
+    ) {
+        this.notificationRepository = notificationRepository;
+        this.notificationProperties = notificationProperties;
+        if (transactionManager != null) {
+            TransactionTemplate tt = new TransactionTemplate(transactionManager);
+            tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            this.transactionTemplate = tt;
+        } else {
+            this.transactionTemplate = null;
+        }
+    }
+
+    public NotificationServiceImpl(
+            NotificationRepository notificationRepository,
+            NotificationProperties notificationProperties
+    ) {
+        this(notificationRepository, notificationProperties, null);
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -115,7 +143,6 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     @Override
-    @Transactional
     public NotificationResponseDto ingestNotification(IngestNotificationRequestDto request) {
         // Idempotency check: if sourceService and sourceEventId are supplied, return existing if found
         if (request.getSourceService() != null && request.getSourceEventId() != null) {
@@ -141,7 +168,32 @@ public class NotificationServiceImpl implements NotificationService {
                 .expiresAt(request.getExpiresAt())
                 .build();
 
-        Notification saved = notificationRepository.save(notification);
+        // Attempt persistence within a distinct transaction boundary
+        Notification saved;
+        try {
+            saved = persistNotificationInNewTransaction(notification);
+        } catch (DataIntegrityViolationException ex) {
+            // Concurrent duplicate rejected by unique constraint: attempt idempotency recovery
+            if (request.getSourceService() != null && request.getSourceEventId() != null) {
+                Optional<Notification> existing = notificationRepository
+                        .findBySourceServiceAndSourceEventId(request.getSourceService(), request.getSourceEventId());
+                if (existing.isPresent()) {
+                    log.info("Idempotent recovery: concurrent duplicate detected for sourceService={}, sourceEventId={}",
+                            request.getSourceService(), request.getSourceEventId());
+                    return NotificationResponseDto.fromEntity(existing.get());
+                }
+            }
+            // Rethrow original exception if no matching duplicate record exists
+            throw ex;
+        }
+
         return NotificationResponseDto.fromEntity(saved);
+    }
+
+    private Notification persistNotificationInNewTransaction(Notification notification) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> notificationRepository.saveAndFlush(notification));
+        }
+        return notificationRepository.saveAndFlush(notification);
     }
 }

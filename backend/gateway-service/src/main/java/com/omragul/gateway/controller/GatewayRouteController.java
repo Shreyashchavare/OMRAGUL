@@ -99,24 +99,35 @@ public class GatewayRouteController {
 
     /**
      * Routes to Analytics Service:
-     * - Dashboard, documents, queries, usage, user metrics: /api/analytics/**
+     * - Dashboard, documents, queries, usage, user metrics: /api/analytics/** and /api/v1/analytics/**
      * Note: /internal/analytics/** is not routed through the gateway.
      */
-    @RequestMapping(value = "/api/analytics/**")
+    @RequestMapping(value = {
+            "/api/analytics/**",
+            "/api/v1/analytics/**"
+    })
     public void routeAnalytics(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String targetUrl = gatewayProperties.getServices().getAnalytics().getUrl();
-        reverseProxyService.forward("analytics-service", targetUrl, request.getRequestURI(), request, response);
+        String path = request.getRequestURI();
+        if (path.startsWith("/api/v1/analytics")) {
+            path = path.replaceFirst("^/api/v1/analytics", "/api/analytics");
+        }
+        reverseProxyService.forward("analytics-service", targetUrl, path, request, response);
     }
 
     /**
      * Routes to Notification Service:
-     * - Notification inbox, status, read-marking: /api/notifications/**
+     * - Notification inbox, status, read-marking: /api/notifications/** or /api/v1/notifications/**
      * Note: /internal/notifications/** is not routed through the gateway.
      */
-    @RequestMapping(value = "/api/notifications/**")
+    @RequestMapping(value = {"/api/notifications/**", "/api/v1/notifications/**"})
     public void routeNotification(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String targetUrl = gatewayProperties.getServices().getNotification().getUrl();
-        reverseProxyService.forward("notification-service", targetUrl, request.getRequestURI(), request, response);
+        String path = request.getRequestURI();
+        if (path.startsWith("/api/v1/notifications")) {
+            path = "/api/notifications" + path.substring("/api/v1/notifications".length());
+        }
+        reverseProxyService.forward("notification-service", targetUrl, path, request, response);
     }
 
     /**

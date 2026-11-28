@@ -9,7 +9,7 @@ spring:
     url: ${TEST_ANALYTICS_DB_URL:jdbc:tc:postgresql:17:///analytics_test_db}
     username: ${TEST_ANALYTICS_DB_USERNAME:test}
     password: ${TEST_ANALYTICS_DB_PASSWORD:test}
-    driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
+    driver-class-name: ${TEST_ANALYTICS_DB_DRIVER:org.testcontainers.jdbc.ContainerDatabaseDriver}
 
   jpa:
     hibernate:

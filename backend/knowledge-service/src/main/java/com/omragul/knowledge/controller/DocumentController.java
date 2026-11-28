@@ -43,23 +43,33 @@ public class DocumentController {
         private final DocumentService documentService;
         private final InternalAuthService internalAuthService;
         private final DocumentStorageService documentStorageService;
+        private final com.omragul.knowledge.client.AnalyticsServiceClient analyticsServiceClient;
 
         @Autowired
         public DocumentController(
                         DocumentService documentService,
                         InternalAuthService internalAuthService,
-                        DocumentStorageService documentStorageService) {
+                        DocumentStorageService documentStorageService,
+                        @Autowired(required = false) com.omragul.knowledge.client.AnalyticsServiceClient analyticsServiceClient) {
                 this.documentService = documentService;
                 this.internalAuthService = internalAuthService;
                 this.documentStorageService = (documentStorageService != null)
                                 ? documentStorageService
                                 : new DocumentStorageServiceImpl("./storage");
+                this.analyticsServiceClient = analyticsServiceClient;
+        }
+
+        public DocumentController(
+                        DocumentService documentService,
+                        InternalAuthService internalAuthService,
+                        DocumentStorageService documentStorageService) {
+                this(documentService, internalAuthService, documentStorageService, null);
         }
 
         public DocumentController(
                         DocumentService documentService,
                         InternalAuthService internalAuthService) {
-                this(documentService, internalAuthService, new DocumentStorageServiceImpl("./storage"));
+                this(documentService, internalAuthService, new DocumentStorageServiceImpl("./storage"), null);
         }
 
         // =========================================================
@@ -81,6 +91,14 @@ public class DocumentController {
                 document.setOwnerId(userId);
 
                 Document created = documentService.create(document, userId);
+
+                if (analyticsServiceClient != null) {
+                        analyticsServiceClient.publishDocumentUploaded(
+                                        created.getId(),
+                                        created.getKnowledgeBaseId(),
+                                        userId,
+                                        created.getMimeType());
+                }
 
                 return ResponseEntity.ok(
                                 DocumentMapper.toResponse(created));

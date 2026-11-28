@@ -8,6 +8,7 @@ import com.omragul.analytics.repository.AnalyticsEventRepository;
 import com.omragul.analytics.service.EventIngestionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,6 +23,8 @@ import java.util.Optional;
  * <ul>
  *   <li>occurredAt must not be in the future by more than 60 seconds (clock skew tolerance).</li>
  *   <li>occurredAt must not be more than 30 days in the past.</li>
+ *   <li>Idempotency: duplicate eventId submissions return 200 OK with duplicate=true.</li>
+ *   <li>Race condition safe: catches DataIntegrityViolationException on concurrent insert.</li>
  * </ul>
  * </p>
  */
@@ -76,17 +79,32 @@ public class EventIngestionServiceImpl implements EventIngestionService {
                 .resourceId(request.getResourceId())
                 .build();
 
-        AnalyticsEvent saved = eventRepository.save(event);
+        try {
+            AnalyticsEvent saved = eventRepository.save(event);
 
-        log.info("Analytics event ingested: id={}, type={}, source={}",
-                saved.getId(), saved.getEventType(), saved.getSourceService());
+            log.info("Analytics event ingested: id={}, type={}, source={}",
+                    saved.getId(), saved.getEventType(), saved.getSourceService());
 
-        return IngestEventResponseDto.builder()
-                .id(saved.getId())
-                .eventId(saved.getEventId())
-                .receivedAt(saved.getReceivedAt())
-                .duplicate(false)
-                .build();
+            return IngestEventResponseDto.builder()
+                    .id(saved.getId())
+                    .eventId(saved.getEventId())
+                    .receivedAt(saved.getReceivedAt())
+                    .duplicate(false)
+                    .build();
+        } catch (DataIntegrityViolationException ex) {
+            log.warn("Concurrent duplicate event detected via constraint violation: eventId={}", request.getEventId());
+            Optional<AnalyticsEvent> duplicate = eventRepository.findByEventId(request.getEventId());
+            if (duplicate.isPresent()) {
+                AnalyticsEvent existingEvent = duplicate.get();
+                return IngestEventResponseDto.builder()
+                        .id(existingEvent.getId())
+                        .eventId(existingEvent.getEventId())
+                        .receivedAt(existingEvent.getReceivedAt())
+                        .duplicate(true)
+                        .build();
+            }
+            throw ex;
+        }
     }
 
     private void validateTimestamp(Instant occurredAt) {

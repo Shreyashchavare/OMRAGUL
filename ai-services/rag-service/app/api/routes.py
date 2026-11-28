@@ -1,10 +1,13 @@
 import logging
+import time
+import uuid
 from typing import Optional
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.config.settings import settings
 from app.dependencies import get_http_client
+from app.services.analytics_client import publish_analytics_event
 from app.models.schemas import (
     DeleteDocumentResponse,
     DeleteKnowledgeBaseResponse,
@@ -208,6 +211,7 @@ async def search(
     req: Request,
     http_client: httpx.AsyncClient = Depends(get_http_client)
 ):
+    start_time = time.time()
     # 1. Structural request validation
     if not request.query or not request.query.strip():
         raise HTTPException(
@@ -317,6 +321,30 @@ async def search(
                     if str(r.get("document", {}).get("document_id", "")).lower() in permitted_ids
                 ]
 
+        query_id = str(uuid.uuid4())
+        duration_ms = int((time.time() - start_time) * 1000)
+        # Asynchronously publish genuine query analytics events correlated by query_id
+        await publish_analytics_event(
+            event_type="QUERY_EXECUTED",
+            status="SUCCESS",
+            actor_id=user_id,
+            duration_ms=duration_ms,
+            correlation_id=query_id,
+            resource_id=query_id,
+            metadata={"knowledge_base_id": request.knowledge_base_id, "result_count": len(results)},
+            client=http_client
+        )
+        await publish_analytics_event(
+            event_type="QUERY_SUCCEEDED",
+            status="SUCCESS",
+            actor_id=user_id,
+            duration_ms=duration_ms,
+            correlation_id=query_id,
+            resource_id=query_id,
+            metadata={"knowledge_base_id": request.knowledge_base_id, "result_count": len(results)},
+            client=http_client
+        )
+
         return SearchResponse(
             results=results
         )
@@ -324,11 +352,35 @@ async def search(
     except HTTPException:
         raise
     except (ValidationException, DimensionMismatchException) as e:
+        query_id = str(uuid.uuid4())
+        duration_ms = int((time.time() - start_time) * 1000)
+        await publish_analytics_event(
+            event_type="QUERY_FAILED",
+            status="FAILURE",
+            actor_id=locals().get("user_id"),
+            duration_ms=duration_ms,
+            correlation_id=query_id,
+            resource_id=query_id,
+            metadata={"knowledge_base_id": request.knowledge_base_id, "error": str(e)},
+            client=http_client
+        )
         raise HTTPException(
             status_code=400,
             detail=f"Search parameter error: {str(e)}"
         )
     except Exception as e:
+        query_id = str(uuid.uuid4())
+        duration_ms = int((time.time() - start_time) * 1000)
+        await publish_analytics_event(
+            event_type="QUERY_FAILED",
+            status="FAILURE",
+            actor_id=locals().get("user_id"),
+            duration_ms=duration_ms,
+            correlation_id=query_id,
+            resource_id=query_id,
+            metadata={"knowledge_base_id": request.knowledge_base_id, "error": str(e)},
+            client=http_client
+        )
         logger.error("Error executing vector search for KB %s: %s", request.knowledge_base_id, str(e))
         raise HTTPException(
             status_code=500,

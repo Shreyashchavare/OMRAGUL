@@ -28,6 +28,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(JpaConfig.class)
 class NotificationRepositoryTest {
 
+    static {
+        System.setProperty("user.timezone", "UTC");
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+    }
+
     @Autowired
     private NotificationRepository repository;
 

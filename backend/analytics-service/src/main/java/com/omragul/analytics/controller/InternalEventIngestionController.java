@@ -19,20 +19,20 @@ import org.springframework.web.bind.annotation.RestController;
  * Callers with ROLE_INTERNAL or ROLE_ADMIN are permitted.
  */
 @RestController
-@RequestMapping("/internal/analytics")
+@RequestMapping({"/internal/analytics", "/internal"})
 @RequiredArgsConstructor
 public class InternalEventIngestionController {
 
     private final EventIngestionService eventIngestionService;
 
     /**
-     * POST /internal/analytics/events
+     * POST /internal/analytics/events or /internal/events
      * <p>
      * Ingests a single analytics event. Idempotent: if the same {@code eventId}
      * is submitted again, the existing record is returned with {@code duplicate: true}.
      * </p>
      */
-    @PostMapping("/events")
+    @PostMapping({"/events", "/analytics/events"})
     @PreAuthorize("hasAnyRole('INTERNAL', 'ADMIN')")
     public ResponseEntity<IngestEventResponseDto> ingestEvent(
             @Valid @RequestBody IngestEventRequestDto request
