@@ -6,16 +6,16 @@ services:
     container_name: omragul-integration-postgres
     restart: "no"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-knowledge_integration_db}
-      POSTGRES_USER: ${POSTGRES_USER:-omragul_test_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-omragul_test_password_123}
+      POSTGRES_DB: "knowledge_integration_db"
+      POSTGRES_USER: ${INTEGRATION_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
     ports:
       - "127.0.0.1:5439:5432"
     volumes:
       - omragul-integration-postgres-data:/var/lib/postgresql/data
       - ./databases/init-integration:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U omragul_test_user -d knowledge_integration_db" ]
+      test: [ "CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d knowledge_integration_db" ]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -28,7 +28,7 @@ services:
     container_name: omragul-integration-redis
     restart: "no"
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-omragul_redis_test_secret_123}
+      REDIS_PASSWORD: ${INTEGRATION_REDIS_PASSWORD}
     command: [ "sh", "-c", "exec redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD}\"" ]
     ports:
       - "127.0.0.1:16379:6379"
@@ -60,16 +60,17 @@ services:
     environment:
       SERVER_PORT: "8080"
       SPRING_PROFILES_ACTIVE: "integration"
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       GATEWAY_ASSERTION_PUBLIC_KEY_PATH: "/certs/integration/gateway_assertion_public_key.pem"
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-integration:5432/knowledge_integration_db"
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-omragul_test_user}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-omragul_test_password_123}
+      SPRING_DATASOURCE_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
       SPRING_FLYWAY_ENABLED: "true"
       SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
       REDIS_HOST: "redis-integration"
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-omragul_redis_test_secret_123}
+      REDIS_PASSWORD: ${INTEGRATION_REDIS_PASSWORD}
+      ANALYTICS_SERVICE_URL: "http://analytics-service-integration:8080"
     volumes:
       - ./certs:/certs:ro
     networks:
@@ -85,7 +86,7 @@ services:
     ports:
       - "127.0.0.1:18001:8000"
     environment:
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       OLLAMA_BASE_URL: "http://dummy-ollama-not-used:11434"
       EMBEDDING_MODEL: "bge-m3"
       # Integration environment explicitly permits deterministic fallback because Ollama is not provisioned
@@ -110,7 +111,7 @@ services:
       redis-integration:
         condition: service_healthy
     environment:
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       GATEWAY_ASSERTION_PUBLIC_KEY_PATH: "/certs/integration/gateway_assertion_public_key.pem"
       KNOWLEDGE_SERVICE_URL: "http://knowledge-service-integration:8080"
       EMBEDDING_SERVICE_URL: "http://embedding-service-integration:8000"
@@ -119,7 +120,8 @@ services:
       OLLAMA_MODEL: "qwen3:4b"
       REDIS_HOST: "redis-integration"
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-omragul_redis_test_secret_123}
+      REDIS_PASSWORD: ${INTEGRATION_REDIS_PASSWORD}
+      ANALYTICS_SERVICE_URL: "http://analytics-service-integration:8080"
     volumes:
       - ./certs:/certs:ro
       - ./ai-services/rag-service/faiss:/app/faiss
@@ -141,14 +143,15 @@ services:
       redis-integration:
         condition: service_healthy
     environment:
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       GATEWAY_ASSERTION_PUBLIC_KEY_PATH: "/certs/integration/gateway_assertion_public_key.pem"
       RAG_SERVICE_URL: "http://rag-service-integration:8000"
       OLLAMA_BASE_URL: "http://dummy-ollama-not-used:11434"
       OLLAMA_MODEL: "qwen3-vl:4b"
       REDIS_HOST: "redis-integration"
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-omragul_redis_test_secret_123}
+      REDIS_PASSWORD: ${INTEGRATION_REDIS_PASSWORD}
+      ANALYTICS_SERVICE_URL: "http://analytics-service-integration:8080"
     volumes:
       - ./certs:/certs:ro
     networks:
@@ -164,7 +167,7 @@ services:
     ports:
       - "127.0.0.1:18004:8000"
     environment:
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
     networks:
       omragul-integration-network:
         aliases:
@@ -196,21 +199,21 @@ services:
       PROCESSING_SERVER_PORT: "8080"
       SPRING_PROFILES_ACTIVE: "integration"
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-integration:5432/processing_integration_db"
-      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-omragul_test_user}
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-omragul_test_password_123}
+      SPRING_DATASOURCE_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
       PROCESSING_DB_URL: "jdbc:postgresql://postgres-integration:5432/processing_integration_db"
-      PROCESSING_DB_USERNAME: ${POSTGRES_USER:-omragul_test_user}
-      PROCESSING_DB_PASSWORD: ${POSTGRES_PASSWORD:-omragul_test_password_123}
+      PROCESSING_DB_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      PROCESSING_DB_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
       SPRING_FLYWAY_ENABLED: "true"
       SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
       REDIS_HOST: "redis-integration"
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-omragul_redis_test_secret_123}
+      REDIS_PASSWORD: ${INTEGRATION_REDIS_PASSWORD}
       REDIS_TIMEOUT_MS: "2000"
       GATEWAY_ASSERTION_REPLAY_ENABLED: "true"
       GATEWAY_ASSERTION_PUBLIC_KEY_PATH: "/certs/integration/gateway_assertion_public_key.pem"
       GATEWAY_ASSERTION_EXPECTED_AUDIENCE: "processing-service"
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       KNOWLEDGE_SERVICE_URL: "http://knowledge-service-integration:8080"
       MULTIMODAL_SERVICE_URL: "http://multimodal-service-integration:8000"
       RAG_SERVICE_URL: "http://rag-service-integration:8000"
@@ -220,8 +223,87 @@ services:
       PROCESSING_AI_READ_TIMEOUT_MS: "30000"
       PROCESSING_WATCHDOG_ENABLED: "true"
       PROCESSING_WATCHDOG_INTERVAL_MS: "60000"
+      ANALYTICS_SERVICE_URL: "http://analytics-service-integration:8080"
+      NOTIFICATION_SERVICE_URL: "http://notification-service-integration:8080"
     volumes:
       - ./certs:/certs:ro
+    networks:
+      - omragul-integration-network
+
+  analytics-service-integration:
+    build:
+      context: ./backend/analytics-service
+      dockerfile: Dockerfile
+    image: omragul-integration-analytics-service:v7
+    container_name: omragul-integration-analytics-service
+    restart: "no"
+    ports:
+      - "127.0.0.1:18084:8080"
+    depends_on:
+      postgres-integration:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      ANALYTICS_SERVER_PORT: "8080"
+      SPRING_PROFILES_ACTIVE: "integration"
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-integration:5432/analytics_integration_db"
+      SPRING_DATASOURCE_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
+      ANALYTICS_DB_URL: "jdbc:postgresql://postgres-integration:5432/analytics_integration_db"
+      ANALYTICS_DB_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      ANALYTICS_DB_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
+      SPRING_FLYWAY_ENABLED: "true"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
+      ANALYTICS_JWT_PUBLIC_KEY_PATH: "classpath:certs/dev_public_key.pem"
+      ANALYTICS_JWT_ISSUER: "http://localhost:8080"
+    volumes:
+      - ./certs:/certs:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks:
+      - omragul-integration-network
+
+  notification-service-integration:
+    build:
+      context: ./backend/notification-service
+      dockerfile: Dockerfile
+    image: omragul-integration-notification-service:v7
+    container_name: omragul-integration-notification-service
+    restart: "no"
+    ports:
+      - "127.0.0.1:18085:8080"
+    depends_on:
+      postgres-integration:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: "8080"
+      NOTIFICATION_SERVER_PORT: "8080"
+      SPRING_PROFILES_ACTIVE: "integration"
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres-integration:5432/notification_integration_db"
+      SPRING_DATASOURCE_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
+      NOTIFICATION_DB_URL: "jdbc:postgresql://postgres-integration:5432/notification_integration_db"
+      NOTIFICATION_DB_USERNAME: ${INTEGRATION_POSTGRES_USER}
+      NOTIFICATION_DB_PASSWORD: ${INTEGRATION_POSTGRES_PASSWORD}
+      SPRING_FLYWAY_ENABLED: "true"
+      SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
+      NOTIFICATION_JWT_PUBLIC_KEY_PATH: "classpath:certs/dev_public_key.pem"
+      NOTIFICATION_JWT_ISSUER: "http://localhost:8080"
+      NOTIFICATION_INTERNAL_INGESTION_ENABLED: "true"
+    volumes:
+      - ./certs:/certs:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -f http://localhost:8080/health || exit 1" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
     networks:
       - omragul-integration-network
 
@@ -239,15 +321,21 @@ services:
         condition: service_started
       knowledge-service-integration:
         condition: service_started
+      analytics-service-integration:
+        condition: service_started
+      notification-service-integration:
+        condition: service_started
     environment:
       SERVER_PORT: "8080"
       GATEWAY_PORT: "8080"
       SPRING_PROFILES_ACTIVE: "integration"
-      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:-omragul-integration-test-secret-4096-phase2}
+      INTERNAL_SERVICE_SECRET: ${INTEGRATION_INTERNAL_SERVICE_SECRET}
       GATEWAY_ASSERTION_PRIVATE_KEY_PATH: "/secrets/integration/gateway_assertion_private_key.pem"
       GATEWAY_ASSERTION_ENABLED: "true"
       PROCESSING_SERVICE_URL: "http://processing-service-integration:8080"
       KNOWLEDGE_SERVICE_URL: "http://knowledge-service-integration:8080"
+      ANALYTICS_SERVICE_URL: "http://analytics-service-integration:8080"
+      NOTIFICATION_SERVICE_URL: "http://notification-service-integration:8080"
       RAG_SERVICE_URL: "http://rag-service-integration:8000"
       AGENT_SERVICE_URL: "http://agent-service-integration:8000"
       IDENTITY_SERVICE_URL: "http://identity-service-mock:8080"

@@ -1,23 +1,26 @@
 package com.omragul.analytics.controller;
 
 import com.omragul.analytics.dto.response.DashboardResponseDto;
+import com.omragul.analytics.dto.response.UserDashboardResponseDto;
 import com.omragul.analytics.exception.InvalidEventException;
 import com.omragul.analytics.service.DashboardService;
+import com.omragul.analytics.service.UserAnalyticsService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 
 /**
- * Analytics dashboard endpoint.
- * Requires: ANALYTICS_READ permission (granted to ADMIN role in Identity Service V9 seed).
+ * Analytics endpoints.
+ * Admin dashboard requires ANALYTICS_READ permission or ADMIN role.
+ * User-level endpoints (/me, /user/{userId}) enforce strict user data isolation.
  */
 @RestController
 @RequestMapping("/api/analytics")
@@ -28,17 +31,12 @@ public class AnalyticsController {
     private static final int MAX_RANGE_DAYS = 365;
 
     private final DashboardService dashboardService;
+    private final UserAnalyticsService userAnalyticsService;
 
     /**
      * GET /api/analytics/dashboard
-     * <p>
-     * Query params (both optional):
-     * <ul>
-     *   <li>{@code from} — ISO-8601 UTC timestamp (e.g. 2026-10-01T00:00:00Z)</li>
-     *   <li>{@code to}   — ISO-8601 UTC timestamp</li>
-     * </ul>
-     * Defaults to the last 30 days when omitted.
-     * </p>
+     * System-wide overview.
+     * Requires: ANALYTICS_READ authority or ROLE_ADMIN.
      */
     @GetMapping("/dashboard")
     @PreAuthorize("hasAuthority('ANALYTICS_READ') or hasRole('ADMIN')")
@@ -49,6 +47,67 @@ public class AnalyticsController {
         Instant[] period = resolvePeriod(from, to);
         DashboardResponseDto response = dashboardService.getDashboard(period[0], period[1]);
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * GET /api/analytics/me
+     * Returns personal analytics for the currently authenticated user.
+     * Enforces user-level data isolation: callers can only see their own metrics.
+     */
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<UserDashboardResponseDto> getMyAnalytics(
+            Authentication authentication,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to
+    ) {
+        UUID callerId = extractCallerUserId(authentication);
+        Instant[] period = resolvePeriod(from, to);
+        UserDashboardResponseDto response = userAnalyticsService.getUserDashboard(callerId, period[0], period[1]);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * GET /api/analytics/user/{userId} or /api/analytics/users/{userId}
+     * Returns analytics for a specific user.
+     * Enforces user-level data isolation:
+     * - Regular users can only access their own userId (accessing another user returns 403 Forbidden).
+     * - Users with ROLE_ADMIN or ANALYTICS_READ can access any user's metrics.
+     */
+    @GetMapping({"/user/{userId}", "/users/{userId}"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<UserDashboardResponseDto> getUserAnalyticsById(
+            @PathVariable UUID userId,
+            Authentication authentication,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to
+    ) {
+        UUID callerId = extractCallerUserId(authentication);
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ANALYTICS_READ"));
+
+        if (!isAdmin && !userId.equals(callerId)) {
+            throw new AccessDeniedException("User is not authorized to access another user's analytics");
+        }
+
+        Instant[] period = resolvePeriod(from, to);
+        UserDashboardResponseDto response = userAnalyticsService.getUserDashboard(userId, period[0], period[1]);
+        return ResponseEntity.ok(response);
+    }
+
+    private UUID extractCallerUserId(Authentication authentication) {
+        if (authentication == null || authentication.getPrincipal() == null) {
+            throw new AccessDeniedException("Unauthenticated caller");
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof UUID uuid) {
+            return uuid;
+        }
+        try {
+            return UUID.fromString(principal.toString());
+        } catch (IllegalArgumentException e) {
+            throw new AccessDeniedException("Invalid authenticated principal identifier");
+        }
     }
 
     private Instant[] resolvePeriod(Instant from, Instant to) {

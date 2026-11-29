@@ -20,6 +20,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
@@ -216,7 +217,7 @@ class NotificationServiceTest {
 
         when(notificationRepository.findBySourceServiceAndSourceEventId("IDENTITY_SERVICE", "pwd-change-001"))
                 .thenReturn(Optional.empty());
-        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> {
+        when(notificationRepository.saveAndFlush(any(Notification.class))).thenAnswer(inv -> {
             Notification n = inv.getArgument(0);
             n.setId(UUID.randomUUID());
             return n;
@@ -248,5 +249,58 @@ class NotificationServiceTest {
 
         assertThat(response.getId()).isEqualTo(notificationId);
         verify(notificationRepository, never()).save(any(Notification.class));
+        verify(notificationRepository, never()).saveAndFlush(any(Notification.class));
+    }
+
+    @Test
+    @DisplayName("ingestNotification recovers gracefully when concurrent duplicate hits unique constraint")
+    void testIngestNotificationConcurrentDuplicateRecovered() {
+        IngestNotificationRequestDto request = IngestNotificationRequestDto.builder()
+                .recipientId(userId)
+                .type(NotificationType.DOCUMENT_PROCESSING)
+                .title("Document Processed")
+                .message("Your document was processed")
+                .sourceService("PROCESSING_SERVICE")
+                .sourceEventId("evt-001")
+                .build();
+
+        // 1st lookup returns empty (race condition: both threads see empty)
+        // saveAndFlush throws DataIntegrityViolationException due to DB unique constraint
+        // 2nd lookup finds the notification persisted by the winning thread
+        when(notificationRepository.findBySourceServiceAndSourceEventId("PROCESSING_SERVICE", "evt-001"))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(sampleNotification));
+        when(notificationRepository.saveAndFlush(any(Notification.class)))
+                .thenThrow(new DataIntegrityViolationException("ERROR: duplicate key value violates unique constraint \"idx_notifications_source_idempotency\""));
+
+        NotificationResponseDto response = notificationService.ingestNotification(request);
+
+        assertThat(response.getId()).isEqualTo(notificationId);
+        assertThat(response.getTitle()).isEqualTo("Document Processed");
+        verify(notificationRepository, times(2)).findBySourceServiceAndSourceEventId("PROCESSING_SERVICE", "evt-001");
+    }
+
+    @Test
+    @DisplayName("ingestNotification rethrows DataIntegrityViolationException when no duplicate record exists")
+    void testIngestNotificationUnrelatedDataIntegrityViolationRethrown() {
+        IngestNotificationRequestDto request = IngestNotificationRequestDto.builder()
+                .recipientId(userId)
+                .type(NotificationType.DOCUMENT_PROCESSING)
+                .title("Document Processed")
+                .message("Your document was processed")
+                .sourceService("PROCESSING_SERVICE")
+                .sourceEventId("evt-001")
+                .build();
+
+        when(notificationRepository.findBySourceServiceAndSourceEventId("PROCESSING_SERVICE", "evt-001"))
+                .thenReturn(Optional.empty());
+        when(notificationRepository.saveAndFlush(any(Notification.class)))
+                .thenThrow(new DataIntegrityViolationException("ERROR: null value in column \"title\" violates not-null constraint"));
+
+        assertThatThrownBy(() -> notificationService.ingestNotification(request))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("violates not-null constraint");
+
+        verify(notificationRepository, times(2)).findBySourceServiceAndSourceEventId("PROCESSING_SERVICE", "evt-001");
     }
 }

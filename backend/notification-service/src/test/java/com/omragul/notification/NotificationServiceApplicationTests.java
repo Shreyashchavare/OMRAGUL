@@ -11,6 +11,11 @@ import org.springframework.test.context.ActiveProfiles;
 @ActiveProfiles("test")
 class NotificationServiceApplicationTests {
 
+    static {
+        System.setProperty("user.timezone", "UTC");
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
+    }
+
     @Test
     void contextLoads() {
         // Passes if the Spring context loads successfully

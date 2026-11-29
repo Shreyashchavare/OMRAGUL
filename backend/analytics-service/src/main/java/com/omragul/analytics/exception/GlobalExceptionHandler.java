@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
  * Global exception handler — matches the Identity Service pattern exactly.
  * Returns {@link ErrorResponseDto} with: timestamp, status, error, message, path.
  */
+@lombok.extern.slf4j.Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -139,6 +140,7 @@ public class GlobalExceptionHandler {
             Exception exception,
             HttpServletRequest request
     ) {
+        log.error("Unhandled exception processing request to {}: {}", request.getRequestURI(), exception.getMessage(), exception);
         ErrorResponseDto response = ErrorResponseDto.builder()
                 .timestamp(Instant.now())
                 .status(HttpStatus.INTERNAL_SERVER_ERROR.value())

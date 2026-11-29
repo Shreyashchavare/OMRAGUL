@@ -35,7 +35,7 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
-                        // All notification endpoints require authentication
+                        .requestMatchers("/health").permitAll()
                         .anyRequest().authenticated()
                 )
 

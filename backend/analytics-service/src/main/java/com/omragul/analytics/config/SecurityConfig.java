@@ -11,9 +11,11 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
 /**
- * Security configuration — matches Identity Service's SecurityConfig pattern.
- * Admin analytics APIs require ANALYTICS_READ permission (checked via @PreAuthorize).
- * Internal event ingestion is protected via service/admin JWT authentication.
+ * Security configuration for Analytics Service.
+ * - Admin analytics APIs require ANALYTICS_READ permission or ROLE_ADMIN.
+ * - Internal event ingestion is protected via service-to-service secret or JWT authentication.
+ * - User-scoped analytics APIs (/me, /user/{userId}) enforce caller isolation.
+ * - Health and actuator endpoints are publicly accessible.
  */
 @Configuration
 @EnableMethodSecurity
@@ -34,11 +36,10 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
-                        // All requests require a valid JWT
+                        .requestMatchers("/health", "/actuator/**").permitAll()
                         .anyRequest().authenticated()
                 )
 
-                // JWT filter validates tokens issued by Identity Service
                 .addFilterBefore(
                         jwtAuthenticationFilter,
                         UsernamePasswordAuthenticationFilter.class

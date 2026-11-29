@@ -40,8 +40,10 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
- * Orchestrator implementing pipeline execution, delayed retry scheduling with exponential backoff (PROC-03 Scope A),
- * runtime recovery watchdog for stale jobs (PROC-03 Scope B), and staggered startup recovery (PROC-03 Scope C).
+ * Orchestrator implementing pipeline execution, delayed retry scheduling with
+ * exponential backoff (PROC-03 Scope A),
+ * runtime recovery watchdog for stale jobs (PROC-03 Scope B), and staggered
+ * startup recovery (PROC-03 Scope C).
  */
 @Slf4j
 @Service
@@ -51,8 +53,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             ProcessingStatus.VALIDATING,
             ProcessingStatus.EXTRACTING,
             ProcessingStatus.CHUNKING,
-            ProcessingStatus.EMBEDDING_INDEXING
-    );
+            ProcessingStatus.EMBEDDING_INDEXING);
 
     private final ProcessingJobRepository repository;
     private final KnowledgeServiceClient knowledgeServiceClient;
@@ -61,10 +62,14 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     private final RagServiceClient ragServiceClient;
     private final Executor taskExecutor;
     private final TaskScheduler taskScheduler;
+    private final com.omragul.processing.client.AnalyticsServiceClient analyticsServiceClient;
+    private final com.omragul.processing.client.NotificationServiceClient notificationServiceClient;
 
     /**
-     * In-memory deduplication set tracking job IDs currently scheduled for delayed retry.
-     * Prevents duplicate scheduling and informs watchdog to skip jobs in backoff delay.
+     * In-memory deduplication set tracking job IDs currently scheduled for delayed
+     * retry.
+     * Prevents duplicate scheduling and informs watchdog to skip jobs in backoff
+     * delay.
      */
     private final Set<UUID> scheduledJobIds = ConcurrentHashMap.newKeySet();
 
@@ -97,7 +102,9 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             EmbeddingServiceClient embeddingServiceClient,
             RagServiceClient ragServiceClient,
             @Qualifier("processingTaskExecutor") Executor taskExecutor,
-            @Qualifier("processingTaskScheduler") TaskScheduler taskScheduler) {
+            @Qualifier("processingTaskScheduler") TaskScheduler taskScheduler,
+            @Autowired(required = false) com.omragul.processing.client.AnalyticsServiceClient analyticsServiceClient,
+            @Autowired(required = false) com.omragul.processing.client.NotificationServiceClient notificationServiceClient) {
         this.repository = repository;
         this.knowledgeServiceClient = knowledgeServiceClient;
         this.multimodalServiceClient = multimodalServiceClient;
@@ -105,10 +112,38 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
         this.ragServiceClient = ragServiceClient;
         this.taskExecutor = taskExecutor;
         this.taskScheduler = taskScheduler;
+        this.analyticsServiceClient = analyticsServiceClient;
+        this.notificationServiceClient = notificationServiceClient;
+    }
+
+    public DefaultProcessingOrchestrator(
+            ProcessingJobRepository repository,
+            KnowledgeServiceClient knowledgeServiceClient,
+            MultimodalServiceClient multimodalServiceClient,
+            EmbeddingServiceClient embeddingServiceClient,
+            RagServiceClient ragServiceClient,
+            @Qualifier("processingTaskExecutor") Executor taskExecutor,
+            @Qualifier("processingTaskScheduler") TaskScheduler taskScheduler,
+            com.omragul.processing.client.AnalyticsServiceClient analyticsServiceClient) {
+        this(repository, knowledgeServiceClient, multimodalServiceClient,
+                embeddingServiceClient, ragServiceClient, taskExecutor, taskScheduler, analyticsServiceClient, null);
+    }
+
+    public DefaultProcessingOrchestrator(
+            ProcessingJobRepository repository,
+            KnowledgeServiceClient knowledgeServiceClient,
+            MultimodalServiceClient multimodalServiceClient,
+            EmbeddingServiceClient embeddingServiceClient,
+            RagServiceClient ragServiceClient,
+            @Qualifier("processingTaskExecutor") Executor taskExecutor,
+            @Qualifier("processingTaskScheduler") TaskScheduler taskScheduler) {
+        this(repository, knowledgeServiceClient, multimodalServiceClient,
+                embeddingServiceClient, ragServiceClient, taskExecutor, taskScheduler, null);
     }
 
     /**
-     * Backward-compatible constructor for existing tests and standalone instantiation.
+     * Backward-compatible constructor for existing tests and standalone
+     * instantiation.
      */
     public DefaultProcessingOrchestrator(
             ProcessingJobRepository repository,
@@ -119,7 +154,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             Executor taskExecutor) {
         this(repository, knowledgeServiceClient, multimodalServiceClient,
                 embeddingServiceClient, ragServiceClient, taskExecutor,
-                createDefaultTaskScheduler());
+                createDefaultTaskScheduler(), null);
     }
 
     private static TaskScheduler createDefaultTaskScheduler() {
@@ -131,13 +166,33 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     }
 
     // Setters for testability and runtime reconfiguration
-    public void setRetryInitialDelayMs(long retryInitialDelayMs) { this.retryInitialDelayMs = retryInitialDelayMs; }
-    public void setRetryMaxDelayMs(long retryMaxDelayMs) { this.retryMaxDelayMs = retryMaxDelayMs; }
-    public void setRetryBackoffMultiplier(double retryBackoffMultiplier) { this.retryBackoffMultiplier = retryBackoffMultiplier; }
-    public void setStaleInFlightThresholdMs(long staleInFlightThresholdMs) { this.staleInFlightThresholdMs = staleInFlightThresholdMs; }
-    public void setStaleQueuedThresholdMs(long staleQueuedThresholdMs) { this.staleQueuedThresholdMs = staleQueuedThresholdMs; }
-    public void setRecoveryBatchSize(int recoveryBatchSize) { this.recoveryBatchSize = recoveryBatchSize; }
-    public void setStartupStaggerMs(long startupStaggerMs) { this.startupStaggerMs = startupStaggerMs; }
+    public void setRetryInitialDelayMs(long retryInitialDelayMs) {
+        this.retryInitialDelayMs = retryInitialDelayMs;
+    }
+
+    public void setRetryMaxDelayMs(long retryMaxDelayMs) {
+        this.retryMaxDelayMs = retryMaxDelayMs;
+    }
+
+    public void setRetryBackoffMultiplier(double retryBackoffMultiplier) {
+        this.retryBackoffMultiplier = retryBackoffMultiplier;
+    }
+
+    public void setStaleInFlightThresholdMs(long staleInFlightThresholdMs) {
+        this.staleInFlightThresholdMs = staleInFlightThresholdMs;
+    }
+
+    public void setStaleQueuedThresholdMs(long staleQueuedThresholdMs) {
+        this.staleQueuedThresholdMs = staleQueuedThresholdMs;
+    }
+
+    public void setRecoveryBatchSize(int recoveryBatchSize) {
+        this.recoveryBatchSize = recoveryBatchSize;
+    }
+
+    public void setStartupStaggerMs(long startupStaggerMs) {
+        this.startupStaggerMs = startupStaggerMs;
+    }
 
     public boolean isJobScheduledForRetry(UUID jobId) {
         return scheduledJobIds.contains(jobId);
@@ -155,8 +210,10 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     }
 
     /**
-     * PROC-03 Scope A: Calculates bounded exponential backoff delay based on attempt count.
-     * Backoff = initialDelay * (multiplier ^ (attemptCount - 1)), bounded by maxDelay.
+     * PROC-03 Scope A: Calculates bounded exponential backoff delay based on
+     * attempt count.
+     * Backoff = initialDelay * (multiplier ^ (attemptCount - 1)), bounded by
+     * maxDelay.
      */
     public long calculateRetryDelayMs(int attemptCount) {
         if (attemptCount <= 1) {
@@ -170,7 +227,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     }
 
     /**
-     * PROC-03 Scope A: Schedules a delayed retry using TaskScheduler with deduplication
+     * PROC-03 Scope A: Schedules a delayed retry using TaskScheduler with
+     * deduplication
      * and graceful rejection handling.
      */
     public void scheduleDelayedRetry(UUID jobId, long delayMs) {
@@ -190,13 +248,15 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             }, Instant.now().plusMillis(Math.max(0, delayMs)));
         } catch (RejectedExecutionException e) {
             scheduledJobIds.remove(jobId);
-            log.error("[Job {}] Task scheduler rejected retry task: {}. Job remains in QUEUED status in DB for watchdog recovery.",
+            log.error(
+                    "[Job {}] Task scheduler rejected retry task: {}. Job remains in QUEUED status in DB for watchdog recovery.",
                     jobId, e.getMessage());
         }
     }
 
     /**
-     * PROC-03 Scope C: Recover interrupted processing jobs on startup with staggered submissions.
+     * PROC-03 Scope C: Recover interrupted processing jobs on startup with
+     * staggered submissions.
      */
     @EventListener(ApplicationReadyEvent.class)
     public void recoverInterruptedJobs() {
@@ -280,7 +340,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             try {
                 taskScheduler.schedule(() -> submitJob(jobId), Instant.now().plusMillis(delayMs));
             } catch (RejectedExecutionException e) {
-                log.warn("[Job {}] Task scheduler rejected staggered startup dispatch: {}. Falling back to immediate submission.",
+                log.warn(
+                        "[Job {}] Task scheduler rejected staggered startup dispatch: {}. Falling back to immediate submission.",
                         jobId, e.getMessage());
                 submitJob(jobId);
             }
@@ -291,8 +352,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
      * PROC-03 Scope B: Runtime recovery watchdog executing on fixed delay.
      * Recovers stale in-flight jobs and stalled QUEUED jobs across the cluster.
      */
-    @Scheduled(fixedDelayString = "${processing.recovery.watchdog-interval-ms:60000}",
-               initialDelayString = "${processing.recovery.watchdog-initial-delay-ms:30000}")
+    @Scheduled(fixedDelayString = "${processing.recovery.watchdog-interval-ms:60000}", initialDelayString = "${processing.recovery.watchdog-initial-delay-ms:30000}")
     public void runRecoveryWatchdog() {
         log.debug("Running processing job recovery watchdog...");
         try {
@@ -310,7 +370,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
 
     /**
      * PROC-03 Scope B: Inspects in-flight jobs older than staleInFlightThreshold.
-     * If attempts exhausted -> atomically marks FAILED and notifies Knowledge Service.
+     * If attempts exhausted -> atomically marks FAILED and notifies Knowledge
+     * Service.
      * If attempts remaining -> atomically re-queues to QUEUED and dispatches.
      */
     public int recoverStaleInFlightJobs() {
@@ -319,8 +380,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
         List<UUID> staleIds = repository.findStaleInFlightJobIds(
                 IN_FLIGHT_STATUSES,
                 staleThreshold,
-                PageRequest.of(0, recoveryBatchSize)
-        );
+                PageRequest.of(0, recoveryBatchSize));
 
         if (staleIds.isEmpty()) {
             return 0;
@@ -336,7 +396,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
 
             try {
                 Optional<ProcessingJob> optJob = repository.findById(jobId);
-                if (optJob.isEmpty()) continue;
+                if (optJob.isEmpty())
+                    continue;
                 ProcessingJob job = optJob.get();
 
                 if (job.getAttemptCount() >= job.getMaxAttempts()) {
@@ -351,13 +412,13 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                             "WATCHDOG_TIMEOUT_EXHAUSTED",
                             "In-flight job timed out and exhausted maximum attempts",
                             "Marked FAILED by watchdog: execution timed out and attempts exhausted",
-                            now
-                    );
+                            now);
                     if (updated > 0) {
                         try {
                             knowledgeServiceClient.updateDocumentProcessingStatus(job.getDocumentId(), "FAILED");
                         } catch (Exception e) {
-                            log.error("[Job {}] Failed to notify Knowledge Service of FAILED status: {}", jobId, e.getMessage());
+                            log.error("[Job {}] Failed to notify Knowledge Service of FAILED status: {}", jobId,
+                                    e.getMessage());
                         }
                         recoveredCount++;
                     }
@@ -371,8 +432,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                             ProcessingStatus.QUEUED,
                             ProcessingStage.INITIALIZATION,
                             "Recovered by watchdog after stale timeout; queued for execution",
-                            now
-                    );
+                            now);
                     if (updated > 0) {
                         submitJob(jobId);
                         recoveredCount++;
@@ -386,7 +446,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
     }
 
     /**
-     * PROC-03 Scope B: Inspects stalled QUEUED jobs older than staleQueuedThreshold.
+     * PROC-03 Scope B: Inspects stalled QUEUED jobs older than
+     * staleQueuedThreshold.
      * Concurrency-safely updates updatedAt timestamp and re-submits to worker pool.
      */
     public int recoverStaleQueuedJobs() {
@@ -395,8 +456,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
         List<UUID> staleQueuedIds = repository.findStaleQueuedJobIds(
                 ProcessingStatus.QUEUED,
                 staleThreshold,
-                PageRequest.of(0, recoveryBatchSize)
-        );
+                PageRequest.of(0, recoveryBatchSize));
 
         if (staleQueuedIds.isEmpty()) {
             return 0;
@@ -406,7 +466,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
         int reDispatchedCount = 0;
         for (UUID jobId : staleQueuedIds) {
             if (scheduledJobIds.contains(jobId)) {
-                log.debug("[Job {}] Stalled queued job is currently scheduled for backoff retry; skipping watchdog", jobId);
+                log.debug("[Job {}] Stalled queued job is currently scheduled for backoff retry; skipping watchdog",
+                        jobId);
                 continue;
             }
 
@@ -416,8 +477,7 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                         ProcessingStatus.QUEUED,
                         staleThreshold,
                         "Re-dispatched by watchdog after stalled QUEUED timeout",
-                        now
-                );
+                        now);
                 if (updated > 0) {
                     log.info("[Job {}] Successfully touched and re-dispatching stalled QUEUED job", jobId);
                     submitJob(jobId);
@@ -514,7 +574,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                 return;
             }
 
-            // STEP 4: EMBEDDING & INDEXING (RAG Service handles vector embedding and indexing internally)
+            // STEP 4: EMBEDDING & INDEXING (RAG Service handles vector embedding and
+            // indexing internally)
             if (!transitionStep(jobId, ProcessingStatus.EMBEDDING_INDEXING, ProcessingStage.INDEXING,
                     String.format("Generating embeddings and indexing %d chunks", chunks.size()))) {
                 log.info("[Job {}] Job cancelled before indexing; halting pipeline", jobId);
@@ -533,6 +594,14 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             // STEP 5: FINALIZATION & STATUS SYNCHRONIZATION
             knowledgeServiceClient.updateDocumentProcessingStatus(documentId, "COMPLETED");
             completeJobSuccess(jobId, String.format("Successfully indexed %d chunks", indexedCount));
+            if (analyticsServiceClient != null) {
+                repository.findById(jobId).ifPresent(pj -> analyticsServiceClient
+                        .publishDocumentProcessed(pj.getDocumentId(), pj.getKnowledgeBaseId(), pj.getOwnerId()));
+            }
+            if (notificationServiceClient != null) {
+                repository.findById(jobId).ifPresent(pj -> notificationServiceClient
+                        .publishDocumentProcessed(pj.getDocumentId(), pj.getKnowledgeBaseId(), pj.getOwnerId(), pj.getId()));
+            }
             log.info("[Job {}] Pipeline successfully finished for document {}", jobId, documentId);
 
         } catch (DocumentNotFoundException e) {
@@ -562,7 +631,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
 
     /**
      * PROC-13: Concurrency-safe atomic job claiming without Thread.sleep().
-     * Executes a single atomic conditional update (WHERE status = 'QUEUED') with REQUIRES_NEW.
+     * Executes a single atomic conditional update (WHERE status = 'QUEUED') with
+     * REQUIRES_NEW.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<ProcessingJob> claimJobForExecution(UUID jobId) {
@@ -663,6 +733,14 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
             job.setCurrentStep("Permanent failure: " + errorCode);
             job.setCompletedAt(Instant.now());
             repository.save(job);
+            if (analyticsServiceClient != null) {
+                analyticsServiceClient.publishDocumentFailed(documentId, job.getKnowledgeBaseId(), job.getOwnerId(),
+                        errorCode, errorMessage);
+            }
+            if (notificationServiceClient != null) {
+                notificationServiceClient.publishDocumentFailed(documentId, job.getKnowledgeBaseId(), job.getOwnerId(),
+                        job.getId(), errorCode, errorMessage);
+            }
         });
         if (!isCancelled(jobId)) {
             knowledgeServiceClient.updateDocumentProcessingStatus(documentId, "FAILED");
@@ -671,7 +749,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
 
     /**
      * PROC-03 Scope A: Delayed retry handling with bounded exponential backoff.
-     * When attempts remain, transitions job to QUEUED in database, calculates backoff delay,
+     * When attempts remain, transitions job to QUEUED in database, calculates
+     * backoff delay,
      * and schedules delayed retry submission strictly after transaction commit.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -692,7 +771,8 @@ public class DefaultProcessingOrchestrator implements ProcessingOrchestrator {
                     jobId, job.getAttemptCount(), job.getMaxAttempts(), delayMs);
             job.setStatus(ProcessingStatus.QUEUED);
             job.setStage(ProcessingStage.INITIALIZATION);
-            job.setCurrentStep(String.format("Awaiting retry (%d ms backoff) after transient failure: %s", delayMs, errorMessage));
+            job.setCurrentStep(
+                    String.format("Awaiting retry (%d ms backoff) after transient failure: %s", delayMs, errorMessage));
             job.setErrorCode(errorCode);
             job.setErrorMessage(errorMessage);
             repository.save(job);

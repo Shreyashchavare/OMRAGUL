@@ -10,11 +10,13 @@ import com.omragul.analytics.exception.InvalidEventException;
 import com.omragul.analytics.repository.AnalyticsEventRepository;
 import com.omragul.analytics.service.impl.EventIngestionServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -50,6 +52,7 @@ class EventIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("ingestEvent persists new event and returns non-duplicate response")
     void ingestEvent_newEvent_persistsAndReturnsNonDuplicate() {
         UUID eventId = UUID.randomUUID();
         IngestEventRequestDto request = buildValidRequest(eventId);
@@ -81,6 +84,7 @@ class EventIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("ingestEvent with duplicate eventId returns duplicate=true without re-persisting")
     void ingestEvent_duplicateEventId_returnsDuplicateWithoutPersisting() {
         UUID eventId = UUID.randomUUID();
         IngestEventRequestDto request = buildValidRequest(eventId);
@@ -105,6 +109,40 @@ class EventIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("ingestEvent handles concurrent duplicate insert race condition safely via DataIntegrityViolationException")
+    void ingestEvent_concurrentDuplicate_catchesDataIntegrityViolationAndReturnsDuplicate() {
+        UUID eventId = UUID.randomUUID();
+        IngestEventRequestDto request = buildValidRequest(eventId);
+
+        AnalyticsEvent duplicateEvent = AnalyticsEvent.builder()
+                .id(99L)
+                .eventId(eventId)
+                .receivedAt(Instant.now())
+                .eventType(EventType.DOCUMENT_UPLOADED)
+                .sourceService(SourceService.KNOWLEDGE_SERVICE)
+                .occurredAt(request.getOccurredAt())
+                .status(EventStatus.SUCCESS)
+                .build();
+
+        // 1st findByEventId returns empty (simulating race window before first thread commits)
+        // save() throws DataIntegrityViolationException due to unique constraint on event_id
+        // 2nd findByEventId returns the now-committed duplicate
+        when(eventRepository.findByEventId(eventId))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(duplicateEvent));
+
+        when(eventRepository.save(any(AnalyticsEvent.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint"));
+
+        IngestEventResponseDto result = ingestionService.ingestEvent(request);
+
+        assertThat(result.isDuplicate()).isTrue();
+        assertThat(result.getId()).isEqualTo(99L);
+        assertThat(result.getEventId()).isEqualTo(eventId);
+    }
+
+    @Test
+    @DisplayName("ingestEvent rejects timestamps too far in future (>60s)")
     void ingestEvent_occurredAtTooFarInFuture_throwsInvalidEventException() {
         UUID eventId = UUID.randomUUID();
         IngestEventRequestDto request = IngestEventRequestDto.builder()
@@ -123,6 +161,7 @@ class EventIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("ingestEvent rejects timestamps older than 30 days")
     void ingestEvent_occurredAtTooOld_throwsInvalidEventException() {
         UUID eventId = UUID.randomUUID();
         IngestEventRequestDto request = IngestEventRequestDto.builder()
@@ -141,6 +180,7 @@ class EventIngestionServiceTest {
     }
 
     @Test
+    @DisplayName("ingestEvent persists all optional fields correctly")
     void ingestEvent_withOptionalFields_persistsAllFields() {
         UUID eventId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
