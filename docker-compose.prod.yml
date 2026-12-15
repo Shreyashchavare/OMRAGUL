@@ -1,0 +1,229 @@
+name: omragul-prod
+
+# ------------------------------------------------------------------------------
+# Production Logging Standard (50MB rotating JSON logs, max 5 files per container)
+# ------------------------------------------------------------------------------
+x-prod-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. FRONTEND CLIENT (Public Web Entry Point)
+  # ----------------------------------------------------------------------------
+  frontend:
+    restart: always
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # ----------------------------------------------------------------------------
+  # 2. API GATEWAY SERVICE (Public API Reverse Proxy)
+  # ----------------------------------------------------------------------------
+  gateway-service:
+    restart: always
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      GATEWAY_ASSERTION_PRIVATE_KEY_PATH: ${GATEWAY_ASSERTION_PRIVATE_KEY_PATH:-/secrets/gateway_assertion_private_key.pem}
+      GATEWAY_ASSERTION_ENABLED: ${GATEWAY_ASSERTION_ENABLED:-true}
+      GATEWAY_JWT_PUBLIC_KEY_PATH: ${GATEWAY_JWT_PUBLIC_KEY_PATH:-file:/secrets/public_key.pem}
+      GATEWAY_JWT_ISSUER: ${GATEWAY_JWT_ISSUER:-http://localhost:8080}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    volumes:
+      - ${PROD_SECRETS_PATH:-./secrets}:/secrets:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ----------------------------------------------------------------------------
+  # 3. IDENTITY SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  identity-service:
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      IDENTITY_JWT_PRIVATE_KEY_PATH: ${IDENTITY_JWT_PRIVATE_KEY_PATH:-file:/secrets/private_key.pem}
+      IDENTITY_JWT_PUBLIC_KEY_PATH: ${IDENTITY_JWT_PUBLIC_KEY_PATH:-file:/secrets/public_key.pem}
+      IDENTITY_JWT_ISSUER: ${IDENTITY_JWT_ISSUER:-http://localhost:8080}
+    volumes:
+      - ${PROD_SECRETS_PATH:-./secrets}:/secrets:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ----------------------------------------------------------------------------
+  # 4. KNOWLEDGE SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  knowledge-service:
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ----------------------------------------------------------------------------
+  # 5. PROCESSING SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  processing-service:
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  # ----------------------------------------------------------------------------
+  # 6. ANALYTICS SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  analytics-service:
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      ANALYTICS_JWT_PUBLIC_KEY_PATH: ${ANALYTICS_JWT_PUBLIC_KEY_PATH:-file:/secrets/public_key.pem}
+      ANALYTICS_JWT_ISSUER: ${ANALYTICS_JWT_ISSUER:-http://localhost:8080}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+      - ${PROD_SECRETS_PATH:-./secrets}:/secrets:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ----------------------------------------------------------------------------
+  # 7. NOTIFICATION SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  notification-service:
+    restart: always
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      NOTIFICATION_JWT_PUBLIC_KEY_PATH: ${NOTIFICATION_JWT_PUBLIC_KEY_PATH:-file:/secrets/public_key.pem}
+      NOTIFICATION_JWT_ISSUER: ${NOTIFICATION_JWT_ISSUER:-http://localhost:8080}
+      NOTIFICATION_INTERNAL_INGESTION_ENABLED: ${NOTIFICATION_INTERNAL_INGESTION_ENABLED:-true}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+      - ${PROD_SECRETS_PATH:-./secrets}:/secrets:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ----------------------------------------------------------------------------
+  # 8. EMBEDDING SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  embedding-service:
+    restart: always
+    environment:
+      OLLAMA_FALLBACK_EMBEDDINGS: ${OLLAMA_FALLBACK_EMBEDDINGS:-false}
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  # ----------------------------------------------------------------------------
+  # 9. RAG SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  rag-service:
+    restart: always
+    environment:
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+      - ${RAG_FAISS_HOST_PATH:-./ai-services/rag-service/faiss}:/app/faiss
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 3072M
+
+  # ----------------------------------------------------------------------------
+  # 10. MULTIMODAL SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  multimodal-service:
+    restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  # ----------------------------------------------------------------------------
+  # 11. AGENT SERVICE (Internal Microservice - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  agent-service:
+    restart: always
+    environment:
+      GATEWAY_ASSERTION_PUBLIC_KEY_PATH: ${GATEWAY_ASSERTION_PUBLIC_KEY_PATH:-/certs/gateway_assertion_public_key.pem}
+    volumes:
+      - ${PROD_CERTS_PATH:-./certs}:/certs:ro
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  # ----------------------------------------------------------------------------
+  # 12. POSTGRESQL DATABASE (Internal Data Store - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  postgres:
+    restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 2048M
+
+  # ----------------------------------------------------------------------------
+  # 13. REDIS CACHE (Internal Cache & Distributed Lock - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  redis:
+    restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1024M
+
+  # ----------------------------------------------------------------------------
+  # 14. OLLAMA LLM RUNTIME (Internal AI Engine - No Public Host Port)
+  # ----------------------------------------------------------------------------
+  ollama:
+    restart: always
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 8192M
+
+volumes:
+  postgres-data:
+    name: omragul-prod-postgres-data
+  redis-data:
+    name: omragul-prod-redis-data
+  ollama-data:
+    name: omragul-prod-ollama-data
